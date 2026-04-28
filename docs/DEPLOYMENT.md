@@ -1,6 +1,9 @@
 # DEPLOYMENT.md
 
-How to build and run `easy-mail-mcp` locally. This is the **only** supported deployment path in v0.1.0 — the server is a single static binary intended to run on the same host (or LAN) as the coding agent that uses it.
+How to build, run, and deploy `easy-mail-mcp`. The server is a single static binary; the two supported shapes are:
+
+- **Local** — run on the same host (or LAN) as the coding agent. Bind `127.0.0.1:8765`, no TLS, no token. Sections §1–§7.
+- **Remote server** — run on a VM/VPS, reach it from elsewhere over HTTPS. Bind loopback, terminate TLS at a reverse proxy, require a bearer token. Sections §8–§9.
 
 For the agent-facing tool reference, see [USE_GUIDE.md](USE_GUIDE.md).
 
@@ -174,7 +177,7 @@ Put it in `mcp_token` (config) or `EASYMAIL_MCP_TOKEN` (env). The same value goe
 | Zoho | `imap.zoho.com:993` | `smtp.zoho.com:465` | App-specific password if 2FA is on. |
 | Microsoft 365 | `outlook.office365.com:993` | `smtp.office365.com:587` | STARTTLS only — set `smtp.use_tls=false`, `smtp.starttls=true`. Tenants increasingly require OAuth2; basic-auth may already be disabled — in which case v0.1.0 won't work. |
 | Self-hosted (Dovecot + Postfix, mailcow, Stalwart) | your hosts | your hosts | If self-signed certs in dev: `tls_skip_verify=true`. |
-| Corporate / older self-hosted reached by IP | `<ip>:993` | `<ip>:465` | Three things often need to be set together: `tls_server_name` (the cert's actual hostname — get it from the sysadmin or `openssl s_client -connect <ip>:993 -noservername` and read the cert subject/SAN), `tls_max_version: "1.2"` (older servers may abort TLS 1.3 with `handshake_failure`), and `tls_skip_verify: true` (most such certs are self-signed). See §10 for the diagnostic sequence. |
+| Corporate / older self-hosted reached by IP | `<ip>:993` | `<ip>:465` | Three things often need to be set together: `tls_server_name` (the cert's actual hostname — get it from the sysadmin or `openssl s_client -connect <ip>:993 -noservername` and read the cert subject/SAN), `tls_max_version: "1.2"` (older servers may abort TLS 1.3 with `handshake_failure`), and `tls_skip_verify: true` (most such certs are self-signed). See §11 for the diagnostic sequence. |
 
 ---
 
@@ -364,12 +367,15 @@ tmux new -s easymail './easy-mail-mcp -config ~/.easymail/config.json'
 
 ---
 
-## 8. Bind beyond loopback (non-loopback deployments)
+## 8. Expose to remote agents (reverse proxy with TLS)
 
 Default bind is `127.0.0.1:8765` — only accepts connections from the same host. If you need other machines (or containers) to reach the server:
 
-1. **Set an `mcp_token`** — required by config validation when `bind_addr` is non-loopback. The server will refuse to start otherwise.
-2. **Front it with a TLS-terminating reverse proxy.** The server has no built-in TLS for the HTTP transport. Suggested patterns:
+1. **Keep `bind_addr` on loopback** (`127.0.0.1:8765`). Don't bind to `0.0.0.0` — there is no built-in TLS, and exposing cleartext HTTP carrying mailbox creds (via the bearer header) on the public internet is a non-starter.
+2. **Set an `mcp_token`.** Even though the bind is loopback, you should set one any time the server is reachable from outside the host (i.e. through a reverse proxy on a public interface). The proxy passes the bearer header through verbatim.
+3. **Front it with a TLS-terminating reverse proxy.** Suggested patterns:
+
+> Note: if you genuinely need to bind off-loopback (e.g. exposing on a private LAN with no proxy), `mcp_token` becomes mandatory — the server refuses to start otherwise. This is a fallback, not the recommended shape.
 
 ### 8.1 Caddy
 
@@ -408,13 +414,212 @@ Same idea: Go server on loopback, nginx terminates TLS.
 
 ### 8.3 What **not** to do
 
-- Don't expose `:8765` directly to the internet — there's no TLS on that port.
-- Don't disable `mcp_token` to "make it simpler" on a non-loopback bind. The server won't start in that config, and for good reason.
+- Don't expose `:8765` directly to the internet — there's no TLS on that port. Always front it with a proxy that terminates HTTPS.
+- Don't bind to `0.0.0.0` to "skip the proxy". The bearer token would travel in cleartext over the network on every request.
+- Don't disable `mcp_token` on a non-loopback bind — the server won't start in that config, and for good reason.
 - Don't share the bearer token in the URL or in client logs — it's your authentication.
+- Don't reuse the IMAP password as `mcp_token` — they're independent secrets and have different blast radii.
 
 ---
 
-## 9. Verification before declaring it deployed
+## 9. Deploy to a remote server (end-to-end walkthrough)
+
+This is the recipe for a typical small-VPS deployment: one Linux host (Debian/Ubuntu/Fedora — the steps are equivalent), one DNS name, Let's Encrypt cert via Caddy, the server supervised by systemd. End state: a coding agent on your laptop talks to `https://mail-mcp.example.com/mcp` with a bearer token; the binary itself only listens on loopback.
+
+### 9.1 Prerequisites
+
+- A Linux server you can SSH into as root (or with sudo). 1 vCPU / 512 MB RAM is plenty — the binary's resident memory is single-digit MB.
+- A DNS A/AAAA record pointing at the server (e.g. `mail-mcp.example.com`).
+- Inbound TCP `:443` open. Outbound TCP `:993` (IMAP) and `:465` or `:587` (SMTP) open. SSH (`:22`) for you. Everything else closed.
+- A mailbox with app-password auth (see §1).
+
+### 9.2 Build the binary (on your dev machine)
+
+Cross-compile to match the server's arch (most VPS hosts are `linux/amd64`; ARM VPS images use `linux/arm64`):
+
+```bash
+GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -trimpath \
+  -o dist/easy-mail-mcp-linux-amd64 ./cmd/easy-mail-mcp
+```
+
+Building on the dev machine and shipping the artifact keeps the Go toolchain off the production host.
+
+### 9.3 Provision the host
+
+SSH in and create a dedicated unprivileged user, drop in the binary, and lay out config dirs:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin easymail
+
+# upload the binary (from your dev machine):
+#   scp dist/easy-mail-mcp-linux-amd64 user@host:/tmp/easy-mail-mcp
+sudo install -m 0755 /tmp/easy-mail-mcp /usr/local/bin/easy-mail-mcp
+
+sudo install -d -m 0750 -o easymail -g easymail /etc/easymail
+```
+
+### 9.4 Write the config
+
+```bash
+sudo tee /etc/easymail/config.json >/dev/null <<'JSON'
+{
+  "bind_addr": "127.0.0.1:8765",
+  "mcp_token": "REPLACE_WITH_OPENSSL_RAND_HEX_32",
+  "from": "Agent <agent@example.com>",
+  "imap": {
+    "host": "imap.example.com",
+    "port": 993,
+    "username": "agent@example.com",
+    "password": "APP_PASSWORD",
+    "use_tls": true
+  },
+  "smtp": {
+    "host": "smtp.example.com",
+    "port": 465,
+    "username": "agent@example.com",
+    "password": "APP_PASSWORD",
+    "use_tls": true
+  }
+}
+JSON
+sudo chown root:easymail /etc/easymail/config.json
+sudo chmod 0640 /etc/easymail/config.json
+```
+
+The file is owned by `root` and readable by group `easymail`. The service user can read it; nothing else on the box can.
+
+Generate the bearer token and paste it into `mcp_token` (it goes in the agent's request header too — keep a copy):
+
+```bash
+openssl rand -hex 32
+```
+
+Prefer keeping IMAP/SMTP passwords out of the file? Drop them from the JSON and inject them via the systemd unit's `EnvironmentFile=` (see §9.5).
+
+### 9.5 systemd unit
+
+Use the unit from §7.1 verbatim. If you want to pull secrets from a separate file instead of inlining them in `config.json`:
+
+```bash
+sudo install -m 0640 -o root -g easymail /dev/null /etc/easymail/env
+sudo tee /etc/easymail/env >/dev/null <<'ENV'
+EASYMAIL_IMAP_PASSWORD=...
+EASYMAIL_SMTP_PASSWORD=...
+EASYMAIL_MCP_TOKEN=...
+ENV
+```
+
+Add `EnvironmentFile=/etc/easymail/env` to the `[Service]` block. Env wins over the JSON file (see §4), so partial overrides are fine.
+
+Enable and start:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now easy-mail-mcp
+sudo systemctl status easy-mail-mcp
+sudo journalctl -u easy-mail-mcp -f
+```
+
+You should see the same startup lines as §5.1. If the unit fails, the error is in `journalctl` — usually a config validation message (`from is required`, etc.).
+
+### 9.6 Reverse proxy with HTTPS
+
+Pick **one** of the following. Both assume DNS already resolves `mail-mcp.example.com` to this host.
+
+**Caddy** (simplest — auto Let's Encrypt):
+
+```bash
+# Debian/Ubuntu
+sudo apt install -y caddy
+```
+
+`/etc/caddy/Caddyfile`:
+
+```caddyfile
+mail-mcp.example.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+```bash
+sudo systemctl reload caddy
+```
+
+That's it — Caddy fetches a cert on first request and renews it automatically.
+
+**nginx** (if you already run nginx):
+
+Get a cert with certbot (`sudo apt install -y certbot python3-certbot-nginx && sudo certbot --nginx -d mail-mcp.example.com`), then drop the server block from §8.2 into `/etc/nginx/sites-available/mail-mcp` and `nginx -t && systemctl reload nginx`.
+
+### 9.7 Lock down the firewall
+
+```bash
+sudo ufw allow 22/tcp
+sudo ufw allow 443/tcp
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw enable
+```
+
+`:8765` should **not** be reachable from outside — verify from a different host:
+
+```bash
+nc -vz mail-mcp.example.com 8765   # expect: refused / filtered
+nc -vz mail-mcp.example.com 443    # expect: succeeded
+```
+
+### 9.8 Smoke-test from outside the server
+
+```bash
+# Health endpoint (no auth)
+curl -s https://mail-mcp.example.com/healthz
+# {"status":"ok","version":"0.1.0","imap_connected":true}
+
+# MCP endpoint requires the bearer; without it you should get 401
+curl -i https://mail-mcp.example.com/mcp
+# HTTP/2 401
+
+curl -i -H "Authorization: Bearer $TOKEN" \
+     -H "Accept: application/json, text/event-stream" \
+     -X POST https://mail-mcp.example.com/mcp \
+     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+# HTTP/2 200 with a streamable response
+```
+
+### 9.9 Point your agent at it
+
+Use the §6.1 Claude Code config but swap the URL for HTTPS:
+
+```json
+{
+  "mcpServers": {
+    "easy-mail": {
+      "transport": "streamable-http",
+      "url": "https://mail-mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer YOUR_MCP_TOKEN" }
+    }
+  }
+}
+```
+
+### 9.10 Operations
+
+- **Logs:** `sudo journalctl -u easy-mail-mcp -f` (server) and `/var/log/caddy/access.log` or nginx's logs (proxy).
+- **Restart after config change:** `sudo systemctl restart easy-mail-mcp`. The IMAP connection redials automatically; in-flight HTTP requests drain over 10 s (see §5.5).
+- **Upgrade:** rebuild on dev → `scp` the new binary into `/tmp` → `sudo install -m 0755 /tmp/easy-mail-mcp /usr/local/bin/` → `sudo systemctl restart easy-mail-mcp`. systemd's `Restart=on-failure` covers crashes; expected restarts (config edit, upgrade) are manual.
+- **Rotate the bearer token:** generate a new one, update `/etc/easymail/config.json` (or the env file), `systemctl restart`, then update the agent's MCP config. The proxy needs no change.
+- **Rotate mailbox creds:** revoke the old app password at the provider, generate a new one, update the config/env, restart.
+- **Backups:** `/etc/easymail/config.json` is the only state. The mailbox itself lives on the IMAP server and is not the MCP host's concern.
+
+### 9.11 What this deployment does *not* give you
+
+- **No high availability.** Single-process, single-host. If the host is down, the agent's mail tools are down. Two instances would race on `\Seen` flag changes and APPEND to Sent — there's no coordination.
+- **No horizontal scaling.** A long-lived `imapclient.Client` is single-process by design.
+- **No per-agent auth.** All callers share the one `mcp_token`. If you need per-team access, run separate instances on separate subdomains, each with its own token and (typically) its own mailbox.
+
+---
+
+## 10. Verification before declaring it deployed
 
 Run through this checklist after every fresh deployment:
 
@@ -441,7 +646,7 @@ curl -s http://127.0.0.1:8765/healthz
 
 ---
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
