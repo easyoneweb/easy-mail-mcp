@@ -19,26 +19,26 @@ type fakeMailbox struct {
 	sendResult  mailbox.SendResult
 	replyResult mailbox.SendResult
 
-	listCalled        bool
-	listFilters       mailbox.ListFilters
-	getCalled         bool
-	getFolder         string
-	getUID            string
-	searchCalled      bool
-	searchFilters     mailbox.SearchFilters
-	setSeenCalled     bool
-	setSeenFolder     string
-	setSeenUIDs       []string
-	setSeenValue      bool
-	sendCalled        bool
-	sendMessage       mailbox.OutgoingMessage
-	sendSaveToSent    bool
-	replyCalled       bool
-	replyFolder       string
-	replyUID          string
-	replyDraft        mailbox.OutgoingMessage
-	replyOpts         mailbox.ReplyOptions
-	replySaveToSent   bool
+	listCalled      bool
+	listFilters     mailbox.ListFilters
+	getCalled       bool
+	getFolder       string
+	getUID          string
+	searchCalled    bool
+	searchFilters   mailbox.SearchFilters
+	setSeenCalled   bool
+	setSeenFolder   string
+	setSeenUIDs     []string
+	setSeenValue    bool
+	sendCalled      bool
+	sendMessage     mailbox.OutgoingMessage
+	sendSaveToSent  bool
+	replyCalled     bool
+	replyFolder     string
+	replyUID        string
+	replyDraft      mailbox.OutgoingMessage
+	replyOpts       mailbox.ReplyOptions
+	replySaveToSent bool
 
 	listErr   error
 	getErr    error

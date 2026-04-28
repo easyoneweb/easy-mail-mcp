@@ -96,7 +96,9 @@ Edit `~/.easymail/config.json`:
     "port": 993,
     "username": "agent@example.com",
     "password": "REPLACE_ME_OR_USE_ENV",
-    "use_tls": true
+    "use_tls": true,
+    "tls_server_name": "",
+    "tls_max_version": ""
   },
   "smtp": {
     "host": "smtp.example.com",
@@ -104,7 +106,9 @@ Edit `~/.easymail/config.json`:
     "username": "agent@example.com",
     "password": "REPLACE_ME_OR_USE_ENV",
     "use_tls": true,
-    "starttls": false
+    "starttls": false,
+    "tls_server_name": "",
+    "tls_max_version": ""
   },
   "sent_folder": "",
   "tls_skip_verify": false
@@ -123,14 +127,18 @@ Edit `~/.easymail/config.json`:
 | `imap.username` | (empty) | yes | |
 | `imap.password` | (empty) | yes | App password recommended over account password. |
 | `imap.use_tls` | `true` | — | Implicit TLS (IMAPS). v0.1.0 does not support cleartext + STARTTLS for IMAP — keep this `true`. |
+| `imap.tls_server_name` | (empty) | no | SNI override. Set when `imap.host` is an IP — RFC 6066 forbids IP literals in SNI, and many servers tear down the connection mid-LOGIN if you send one. With this empty *and* host is an IP, SNI is auto-omitted. With it empty *and* host is a hostname, the hostname is used. |
+| `imap.tls_max_version` | (empty) | no | Pin max TLS version: `1.0`, `1.1`, `1.2`, `1.3`. Empty = Go default (currently 1.3). Use `1.2` for older servers that send TLS 1.3 `handshake_failure` instead of cleanly negotiating down. |
 | `smtp.host` | (empty) | yes | |
 | `smtp.port` | `465` | yes | |
 | `smtp.username` | (empty) | yes | |
 | `smtp.password` | (empty) | yes | |
 | `smtp.use_tls` | `true` | — | Implicit TLS (port 465). Mutually exclusive with `starttls`. |
 | `smtp.starttls` | `false` | — | STARTTLS (port 587). Set `use_tls: false` and `starttls: true`. |
+| `smtp.tls_server_name` | (empty) | no | Same rule as `imap.tls_server_name`. |
+| `smtp.tls_max_version` | (empty) | no | Same rule as `imap.tls_max_version`. |
 | `sent_folder` | (empty) | no | Override only if SPECIAL-USE detection fails. Common values: `Sent`, `[Gmail]/Sent Mail`, `INBOX.Sent`. |
-| `tls_skip_verify` | `false` | no | Disables TLS cert verification. Local mailcow/dev only — never in production. |
+| `tls_skip_verify` | `false` | no | Disables TLS cert verification for both IMAP and SMTP. Required when the server presents a self-signed cert (corporate/dev mailcow). Never on for production with a public cert. |
 
 ### 4.3 Environment variables
 
@@ -143,8 +151,8 @@ Every config key has an `EASYMAIL_*` env override. Env wins over the JSON file, 
 | `EASYMAIL_FROM` | `from` |
 | `EASYMAIL_SENT_FOLDER` | `sent_folder` |
 | `EASYMAIL_TLS_SKIP_VERIFY` | `tls_skip_verify` |
-| `EASYMAIL_IMAP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_USE_TLS` | `imap.*` |
-| `EASYMAIL_SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_USE_TLS` / `_STARTTLS` | `smtp.*` |
+| `EASYMAIL_IMAP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_USE_TLS` / `_TLS_SERVER_NAME` / `_TLS_MAX_VERSION` | `imap.*` |
+| `EASYMAIL_SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_USE_TLS` / `_STARTTLS` / `_TLS_SERVER_NAME` / `_TLS_MAX_VERSION` | `smtp.*` |
 
 ### 4.4 Generate an MCP bearer token
 
@@ -166,6 +174,7 @@ Put it in `mcp_token` (config) or `EASYMAIL_MCP_TOKEN` (env). The same value goe
 | Zoho | `imap.zoho.com:993` | `smtp.zoho.com:465` | App-specific password if 2FA is on. |
 | Microsoft 365 | `outlook.office365.com:993` | `smtp.office365.com:587` | STARTTLS only — set `smtp.use_tls=false`, `smtp.starttls=true`. Tenants increasingly require OAuth2; basic-auth may already be disabled — in which case v0.1.0 won't work. |
 | Self-hosted (Dovecot + Postfix, mailcow, Stalwart) | your hosts | your hosts | If self-signed certs in dev: `tls_skip_verify=true`. |
+| Corporate / older self-hosted reached by IP | `<ip>:993` | `<ip>:465` | Three things often need to be set together: `tls_server_name` (the cert's actual hostname — get it from the sysadmin or `openssl s_client -connect <ip>:993 -noservername` and read the cert subject/SAN), `tls_max_version: "1.2"` (older servers may abort TLS 1.3 with `handshake_failure`), and `tls_skip_verify: true` (most such certs are self-signed). See §10 for the diagnostic sequence. |
 
 ---
 
@@ -438,8 +447,10 @@ curl -s http://127.0.0.1:8765/healthz
 |---|---|---|
 | `[server]: invalid config: from is required` | No `from` set anywhere. | Add `from` to JSON or `EASYMAIL_FROM` env. |
 | `[server]: invalid config: mcp_token is required when bind_addr is not loopback` | Non-loopback bind with no token. | Generate one or rebind to `127.0.0.1`. |
-| `[server]: imap connect: ... certificate signed by unknown authority` | Self-signed cert (e.g. dev mailcow). | `tls_skip_verify: true` — only in dev. |
+| `[server]: imap connect: ... certificate signed by unknown authority` | Self-signed cert (e.g. dev mailcow, corporate mail). | `tls_skip_verify: true`. Set `tls_server_name` if the host is an IP — without it, even with verify off, some servers drop the connection mid-LOGIN because the SNI was an IP literal (RFC 6066 violation). |
 | `[server]: imap connect: ... LOGIN failed` | Wrong creds or password auth disabled. | Verify app password / provider basic-auth policy (M365 may have it disabled). |
+| `[server]: imap connect: ... unexpected EOF` (during LOGIN) | Server hung up after TLS came up. Usually an SNI mismatch when `imap.host` is an IP. | Set `imap.tls_server_name` to the cert's hostname (find it via `openssl s_client -connect <ip>:993 -noservername` → read `subject=` / `Subject Alternative Name`). |
+| `[server]: imap connect: dial imap ...: context deadline exceeded` (and `nc -vz` shows TCP works) | TLS handshake hangs. Most often the server rejects TLS 1.3 with `handshake_failure` instead of negotiating down. | Set `imap.tls_max_version: "1.2"`. Verify with `openssl s_client -connect <ip>:993 -tls1_3` — if that fails and `-tls1_2` succeeds, this is your case. |
 | `imap_connected: false` in `/healthz` after running for a while | Connection dropped between calls. | Expected; the next tool call redials automatically. The 4-minute NOOP keepalive minimizes drops. |
 | Send works but no copy in Sent | `append_error` set in tool result. | Check tool output; usually a folder-name mismatch. Set `sent_folder` override or fix server SPECIAL-USE config. |
 | `mcp_token is required when bind_addr is not loopback` but you *did* set one | Token is empty string in JSON, env not exported. | `echo $EASYMAIL_MCP_TOKEN` to confirm it's set in the process's environment. |

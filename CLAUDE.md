@@ -39,6 +39,7 @@ internal/mailbox/
   sentfolder.go                    SPECIAL-USE → fallback → override resolution
   imap.go                          IMAPClient: mutex-guarded, dirty-flag reconnect, NOOP keepalive
   smtp.go                          per-send SMTPS / STARTTLS sender (go-smtp + go-sasl)
+  tls.go                           shared TLS helpers: SNI resolution (RFC 6066 IP rule), MaxVersion parsing
   mailbox.go                       Mailbox interface + MailboxImpl with SendAndSave / Reply
 internal/mcpserver/
   server.go                        mcp.Server + Streamable HTTP at /mcp + /healthz
@@ -102,6 +103,6 @@ These match the sibling project `~/Development/easyoneweb-projects/easy-simple-b
 
 **Change config:**
 - Add the field to `Config` (and nested `IMAPConfig`/`SMTPConfig`) in `internal/config/config.go`.
-- Add an env override in `applyEnvOverrides`.
+- Add an env override in `applyEnvOverrides` (and add the var name to `clearEnv` in `config_test.go`).
 - Add a `Validate()` rule if it's required or constrained.
-- Update `config.example.json` and the README's config table.
+- Update `config.example.json`, the README's config table, and `docs/DEPLOYMENT.md` §4.1 (example), §4.2 (full reference table), §4.3 (env vars).

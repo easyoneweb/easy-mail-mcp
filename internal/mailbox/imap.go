@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	noopInterval        = 4 * time.Minute
-	defaultListLimit    = 50
-	maxListLimit        = 200
-	snippetMaxBytes     = 2048 // enough for ~200 chars of any plausible encoding
+	noopInterval     = 4 * time.Minute
+	defaultListLimit = 50
+	maxListLimit     = 200
+	snippetMaxBytes  = 2048 // enough for ~200 chars of any plausible encoding
 )
 
 type IMAPClientConfig struct {
@@ -29,6 +29,8 @@ type IMAPClientConfig struct {
 	Password      string
 	UseTLS        bool
 	TLSSkipVerify bool
+	TLSServerName string
+	TLSMaxVersion string
 }
 
 // IMAPClient wraps a single long-lived imapclient.Client guarded by a mutex.
@@ -36,11 +38,11 @@ type IMAPClientConfig struct {
 type IMAPClient struct {
 	cfg IMAPClientConfig
 
-	mu        sync.Mutex
-	c         *imapclient.Client
-	dirty     bool
-	selected  string // currently-selected mailbox
-	stopNoop  chan struct{}
+	mu       sync.Mutex
+	c        *imapclient.Client
+	dirty    bool
+	selected string // currently-selected mailbox
+	stopNoop chan struct{}
 }
 
 func NewIMAPClient(cfg IMAPClientConfig) *IMAPClient {
@@ -66,9 +68,14 @@ func (c *IMAPClient) dialLocked(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))
+	maxVer, err := resolveMaxVersion(c.cfg.TLSMaxVersion)
+	if err != nil {
+		return fmt.Errorf("imap tls config: %w", err)
+	}
 	tlsCfg := &tls.Config{
-		ServerName:         c.cfg.Host,
+		ServerName:         resolveServerName(c.cfg.Host, c.cfg.TLSServerName),
 		InsecureSkipVerify: c.cfg.TLSSkipVerify,
+		MaxVersion:         maxVer,
 	}
 
 	type result struct {

@@ -15,10 +15,10 @@ const (
 
 // Server bundles the MCP server, mailbox dependency, and HTTP routing.
 type Server struct {
-	mb       mailbox.Mailbox
-	token    string
-	mcp      *mcp.Server
-	mux      *http.ServeMux
+	mb    mailbox.Mailbox
+	token string
+	mcp   *mcp.Server
+	mux   *http.ServeMux
 }
 
 // New constructs the MCP server with all 8 tools registered.

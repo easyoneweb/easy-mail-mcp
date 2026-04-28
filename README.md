@@ -50,7 +50,11 @@ See [`config.example.json`](config.example.json). All keys are also available as
 | `mcp_token` | (empty) | Bearer token; required if not loopback |
 | `from` | (required) | RFC 5322 address, e.g. `Agent <a@b.c>` |
 | `imap.host` / `port` / `username` / `password` / `use_tls` | `:993 use_tls=true` | IMAPS by default |
+| `imap.tls_server_name` | (empty) | SNI override. Set when `imap.host` is an IP — otherwise SNI is omitted (RFC 6066) |
+| `imap.tls_max_version` | (empty = Go default) | Pin max TLS version: `1.0`, `1.1`, `1.2`, `1.3`. Use `1.2` for older servers that hang on 1.3 |
 | `smtp.host` / `port` / `username` / `password` / `use_tls` / `starttls` | `:465 use_tls=true` | Implicit TLS (465) or STARTTLS (587) |
+| `smtp.tls_server_name` | (empty) | SNI override. Same rule as `imap.tls_server_name` |
+| `smtp.tls_max_version` | (empty = Go default) | Same rule as `imap.tls_max_version` |
 | `sent_folder` | auto-detected | Override only if SPECIAL-USE detection fails |
 | `tls_skip_verify` | `false` | Off in production |
 

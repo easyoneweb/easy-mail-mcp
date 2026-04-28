@@ -38,6 +38,8 @@ func main() {
 		Password:      cfg.IMAP.Password,
 		UseTLS:        cfg.IMAP.UseTLS,
 		TLSSkipVerify: cfg.TLSSkipVerify,
+		TLSServerName: cfg.IMAP.TLSServerName,
+		TLSMaxVersion: cfg.IMAP.TLSMaxVersion,
 	})
 
 	connectCtx, connectCancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -56,6 +58,8 @@ func main() {
 		UseTLS:        cfg.SMTP.UseTLS,
 		StartTLS:      cfg.SMTP.StartTLS,
 		TLSSkipVerify: cfg.TLSSkipVerify,
+		TLSServerName: cfg.SMTP.TLSServerName,
+		TLSMaxVersion: cfg.SMTP.TLSMaxVersion,
 	})
 
 	mb := mailbox.New(imapClient, smtpSender, cfg.From, cfg.FromDomain(), cfg.SentFolder)

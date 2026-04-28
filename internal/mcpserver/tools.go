@@ -180,14 +180,14 @@ func attachmentsToJSON(in []mailbox.AttachmentMeta) []AttachmentMetaJSON {
 // ---------------- search_messages ----------------
 
 type SearchMessagesInput struct {
-	Folder   string `json:"folder,omitempty"`
-	Since    string `json:"since,omitempty"`
-	Before   string `json:"before,omitempty"`
-	From     string `json:"from,omitempty"`
-	To       string `json:"to,omitempty"`
-	Subject  string `json:"subject,omitempty"`
-	Body     string `json:"body,omitempty"  jsonschema:"Substring match in body"`
-	Limit    int    `json:"limit,omitempty"`
+	Folder  string `json:"folder,omitempty"`
+	Since   string `json:"since,omitempty"`
+	Before  string `json:"before,omitempty"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Body    string `json:"body,omitempty"  jsonschema:"Substring match in body"`
+	Limit   int    `json:"limit,omitempty"`
 }
 
 func (s *Server) handleSearchMessages(ctx context.Context, req *mcp.CallToolRequest, in SearchMessagesInput) (*mcp.CallToolResult, ListMessagesOutput, error) {

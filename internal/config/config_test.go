@@ -138,6 +138,30 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestLoad_TLSServerNameOverrides(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("EASYMAIL_FROM", "x@y.com")
+	t.Setenv("EASYMAIL_IMAP_HOST", "151.248.112.119")
+	t.Setenv("EASYMAIL_IMAP_USERNAME", "u")
+	t.Setenv("EASYMAIL_IMAP_PASSWORD", "p")
+	t.Setenv("EASYMAIL_IMAP_TLS_SERVER_NAME", "mail.ncsemena.ru")
+	t.Setenv("EASYMAIL_SMTP_HOST", "151.248.112.119")
+	t.Setenv("EASYMAIL_SMTP_USERNAME", "u")
+	t.Setenv("EASYMAIL_SMTP_PASSWORD", "p")
+	t.Setenv("EASYMAIL_SMTP_TLS_SERVER_NAME", "mail.ncsemena.ru")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.IMAP.TLSServerName != "mail.ncsemena.ru" {
+		t.Errorf("IMAP.TLSServerName = %q, want mail.ncsemena.ru", cfg.IMAP.TLSServerName)
+	}
+	if cfg.SMTP.TLSServerName != "mail.ncsemena.ru" {
+		t.Errorf("SMTP.TLSServerName = %q, want mail.ncsemena.ru", cfg.SMTP.TLSServerName)
+	}
+}
+
 func TestBindIsLoopback(t *testing.T) {
 	cases := map[string]bool{
 		"127.0.0.1:8765": true,
@@ -179,9 +203,11 @@ func clearEnv(t *testing.T) {
 		"EASYMAIL_BIND_ADDR", "EASYMAIL_MCP_TOKEN", "EASYMAIL_FROM",
 		"EASYMAIL_SENT_FOLDER", "EASYMAIL_TLS_SKIP_VERIFY",
 		"EASYMAIL_IMAP_HOST", "EASYMAIL_IMAP_PORT", "EASYMAIL_IMAP_USERNAME",
-		"EASYMAIL_IMAP_PASSWORD", "EASYMAIL_IMAP_USE_TLS",
+		"EASYMAIL_IMAP_PASSWORD", "EASYMAIL_IMAP_USE_TLS", "EASYMAIL_IMAP_TLS_SERVER_NAME",
+		"EASYMAIL_IMAP_TLS_MAX_VERSION",
 		"EASYMAIL_SMTP_HOST", "EASYMAIL_SMTP_PORT", "EASYMAIL_SMTP_USERNAME",
 		"EASYMAIL_SMTP_PASSWORD", "EASYMAIL_SMTP_USE_TLS", "EASYMAIL_SMTP_STARTTLS",
+		"EASYMAIL_SMTP_TLS_SERVER_NAME", "EASYMAIL_SMTP_TLS_MAX_VERSION",
 	} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)

@@ -21,20 +21,24 @@ type Config struct {
 }
 
 type IMAPConfig struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	UseTLS   bool   `json:"use_tls"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	UseTLS        bool   `json:"use_tls"`
+	TLSServerName string `json:"tls_server_name"`
+	TLSMaxVersion string `json:"tls_max_version"`
 }
 
 type SMTPConfig struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	UseTLS   bool   `json:"use_tls"`
-	StartTLS bool   `json:"starttls"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	UseTLS        bool   `json:"use_tls"`
+	StartTLS      bool   `json:"starttls"`
+	TLSServerName string `json:"tls_server_name"`
+	TLSMaxVersion string `json:"tls_max_version"`
 }
 
 func defaultConfig() Config {
@@ -76,6 +80,8 @@ func applyEnvOverrides(cfg *Config) {
 	setStr(&cfg.IMAP.Username, "EASYMAIL_IMAP_USERNAME")
 	setStr(&cfg.IMAP.Password, "EASYMAIL_IMAP_PASSWORD")
 	setBool(&cfg.IMAP.UseTLS, "EASYMAIL_IMAP_USE_TLS")
+	setStr(&cfg.IMAP.TLSServerName, "EASYMAIL_IMAP_TLS_SERVER_NAME")
+	setStr(&cfg.IMAP.TLSMaxVersion, "EASYMAIL_IMAP_TLS_MAX_VERSION")
 
 	setStr(&cfg.SMTP.Host, "EASYMAIL_SMTP_HOST")
 	setInt(&cfg.SMTP.Port, "EASYMAIL_SMTP_PORT")
@@ -83,6 +89,8 @@ func applyEnvOverrides(cfg *Config) {
 	setStr(&cfg.SMTP.Password, "EASYMAIL_SMTP_PASSWORD")
 	setBool(&cfg.SMTP.UseTLS, "EASYMAIL_SMTP_USE_TLS")
 	setBool(&cfg.SMTP.StartTLS, "EASYMAIL_SMTP_STARTTLS")
+	setStr(&cfg.SMTP.TLSServerName, "EASYMAIL_SMTP_TLS_SERVER_NAME")
+	setStr(&cfg.SMTP.TLSMaxVersion, "EASYMAIL_SMTP_TLS_MAX_VERSION")
 }
 
 func setStr(dst *string, env string) {

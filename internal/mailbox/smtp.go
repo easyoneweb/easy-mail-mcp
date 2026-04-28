@@ -21,6 +21,8 @@ type SMTPSenderConfig struct {
 	UseTLS        bool // implicit TLS (e.g. port 465)
 	StartTLS      bool // STARTTLS (e.g. port 587)
 	TLSSkipVerify bool
+	TLSServerName string
+	TLSMaxVersion string
 }
 
 // SMTPSender dials a fresh SMTP connection per Send. SMTP servers are
@@ -41,15 +43,17 @@ func (s *SMTPSender) Send(ctx context.Context, from string, to []string, raw []b
 		return fmt.Errorf("at least one recipient required")
 	}
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
+	maxVer, err := resolveMaxVersion(s.cfg.TLSMaxVersion)
+	if err != nil {
+		return fmt.Errorf("smtp tls config: %w", err)
+	}
 	tlsCfg := &tls.Config{
-		ServerName:         s.cfg.Host,
+		ServerName:         resolveServerName(s.cfg.Host, s.cfg.TLSServerName),
 		InsecureSkipVerify: s.cfg.TLSSkipVerify,
+		MaxVersion:         maxVer,
 	}
 
-	var (
-		client *smtp.Client
-		err    error
-	)
+	var client *smtp.Client
 	dialErr := make(chan error, 1)
 	go func() {
 		switch {

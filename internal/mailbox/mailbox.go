@@ -23,10 +23,10 @@ type Mailbox interface {
 
 // MailboxImpl wires together IMAP and SMTP clients with the agent's identity.
 type MailboxImpl struct {
-	imap            *IMAPClient
-	smtp            *SMTPSender
-	from            string
-	fromDomain      string
+	imap               *IMAPClient
+	smtp               *SMTPSender
+	from               string
+	fromDomain         string
 	sentFolderOverride string
 }
 
