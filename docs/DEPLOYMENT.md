@@ -381,7 +381,11 @@ Default bind is `127.0.0.1:8765` — only accepts connections from the same host
 
 ```caddyfile
 mail-mcp.example.com {
-    reverse_proxy 127.0.0.1:8765
+    reverse_proxy 127.0.0.1:8765 {
+        # MCP rejects unknown Host headers; rewrite to localhost on the loopback hop.
+        header_up Host localhost
+        header_up X-Forwarded-Host {host}
+    }
 }
 ```
 
@@ -400,7 +404,12 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8765;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        # The MCP Streamable HTTP transport rejects requests whose Host header
+        # is not in its allowlist (DNS-rebinding defense). Since nginx already
+        # terminated TLS and is forwarding over loopback, rewrite Host to
+        # localhost — the rebinding risk does not exist on the loopback hop.
+        proxy_set_header Host localhost;
+        proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         # Streamable HTTP: keep buffering off so events flow promptly
@@ -537,7 +546,10 @@ sudo apt install -y caddy
 
 ```caddyfile
 mail-mcp.example.com {
-    reverse_proxy 127.0.0.1:8765
+    reverse_proxy 127.0.0.1:8765 {
+        header_up Host localhost
+        header_up X-Forwarded-Host {host}
+    }
 }
 ```
 
@@ -581,9 +593,14 @@ curl -i https://mail-mcp.example.com/mcp
 
 curl -i -H "Authorization: Bearer $TOKEN" \
      -H "Accept: application/json, text/event-stream" \
+     -H "Content-Type: application/json" \
      -X POST https://mail-mcp.example.com/mcp \
      -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
-# HTTP/2 200 with a streamable response
+# HTTP/1.1 200 OK
+# Content-Type: text/event-stream
+#
+# event: message
+# data: {"jsonrpc":"2.0","id":1,"result":{"capabilities":{...},"protocolVersion":"2025-03-26","serverInfo":{"name":"easy-mail-mcp","version":"0.1.0"}}}
 ```
 
 ### 9.9 Point your agent at it
@@ -660,5 +677,9 @@ curl -s http://127.0.0.1:8765/healthz
 | Send works but no copy in Sent | `append_error` set in tool result. | Check tool output; usually a folder-name mismatch. Set `sent_folder` override or fix server SPECIAL-USE config. |
 | `mcp_token is required when bind_addr is not loopback` but you *did* set one | Token is empty string in JSON, env not exported. | `echo $EASYMAIL_MCP_TOKEN` to confirm it's set in the process's environment. |
 | Port already in use | Another instance is running. | `lsof -i :8765` then kill or pick a different port. |
+| `403 Forbidden: invalid Host header "..."` from `/mcp` through a proxy | The MCP Streamable HTTP transport allowlists `localhost` only; the proxy is forwarding the public hostname unchanged. | Rewrite the upstream `Host` to `localhost`. nginx: `proxy_set_header Host localhost;`. Caddy: `header_up Host localhost`. Move the original to `X-Forwarded-Host` if you want it in logs. |
+| `415 Unsupported Media Type: Content-Type must be 'application/json'` on `curl -d` | `curl -d` defaults to `application/x-www-form-urlencoded`. | Add `-H "Content-Type: application/json"`. |
+| systemd: `status=217/USER` | The unit's `User=` does not exist on the host. | `sudo useradd --system --no-create-home --shell /usr/sbin/nologin easymail`, then restart. |
+| systemd: `status=203/EXEC ... No such file or directory` (binary path under `/home`) | `ProtectHome=` hides `/home` from the service mount namespace. | Move the binary to `/usr/local/bin/` (recommended) or drop `ProtectHome=` from the unit. |
 
 For deeper IMAP/SMTP debugging, run with `tcpdump` against `:993` / `:465` or use your provider's webmail's "recent activity" log to confirm whether the server even reached the provider.

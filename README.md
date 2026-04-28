@@ -65,7 +65,7 @@ HTTP only. Endpoints:
 - `POST /mcp` — Streamable HTTP MCP transport, requires `Authorization: Bearer <mcp_token>` (skipped only on loopback when token is empty).
 - `GET /healthz` — `{"status":"ok","version":"0.1.0","imap_connected":bool}`, no auth.
 
-There is no built-in TLS. For non-loopback deployments, terminate TLS at a reverse proxy (nginx/caddy/traefik).
+There is no built-in TLS. For non-loopback deployments, terminate TLS at a reverse proxy (nginx/caddy/traefik) and rewrite the upstream `Host` header to `localhost` — the MCP Streamable HTTP transport allowlists `localhost` only, as a DNS-rebinding defense. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) §8 for ready-to-paste proxy snippets.
 
 ## Tools
 
