@@ -1,0 +1,22 @@
+{
+  "bind_addr": "127.0.0.1:8765",
+  "mcp_token": "",
+  "from": "Agent <agent@example.com>",
+  "imap": {
+    "host": "imap.example.com",
+    "port": 993,
+    "username": "agent@example.com",
+    "password": "REPLACE_ME_OR_USE_ENV",
+    "use_tls": true
+  },
+  "smtp": {
+    "host": "smtp.example.com",
+    "port": 465,
+    "username": "agent@example.com",
+    "password": "REPLACE_ME_OR_USE_ENV",
+    "use_tls": true,
+    "starttls": false
+  },
+  "sent_folder": "",
+  "tls_skip_verify": false
+}

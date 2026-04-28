@@ -1,0 +1,11 @@
+.DS_Store
+.vscode
+.claude
+.env
+config.json
+/easy-mail-mcp
+
+# Test coverage files
+*.out
+coverage.html
+coverage.txt
