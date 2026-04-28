@@ -1,0 +1,448 @@
+# DEPLOYMENT.md
+
+How to build and run `easy-mail-mcp` locally. This is the **only** supported deployment path in v0.1.0 — the server is a single static binary intended to run on the same host (or LAN) as the coding agent that uses it.
+
+For the agent-facing tool reference, see [USE_GUIDE.md](USE_GUIDE.md).
+
+---
+
+## 1. Requirements
+
+| Requirement | Why |
+|---|---|
+| **Go 1.25+** | Required by `github.com/modelcontextprotocol/go-sdk`. Older Go versions will fail at `go build`. |
+| An IMAP/SMTP mailbox with **password auth** | OAuth2 / XOAUTH2 is not supported in v0.1.0. Use an app password (Gmail, Fastmail, M365) or any plain IMAP/SMTP provider (Zoho, mailcow, Migadu, your own Dovecot+Postfix). |
+| Network egress to your mail provider | TCP to IMAP `:993` (or whatever you configure) and SMTP `:465` / `:587`. |
+
+That's it. No database, no Redis, no message broker, no external dependencies beyond the Go module cache.
+
+Verify Go:
+
+```bash
+go version
+# go version go1.25.x ...
+```
+
+---
+
+## 2. Get the source
+
+```bash
+git clone https://github.com/easyoneweb/easy-mail-mcp.git
+cd easy-mail-mcp
+```
+
+(Adjust the URL if you're cloning a fork or a private mirror.)
+
+---
+
+## 3. Build
+
+### 3.1 Build for the current host
+
+```bash
+go build -o easy-mail-mcp ./cmd/easy-mail-mcp
+```
+
+Produces a single binary `./easy-mail-mcp` in the repo root. Move it anywhere on your `PATH`:
+
+```bash
+mv easy-mail-mcp ~/.local/bin/    # or /usr/local/bin/, etc.
+```
+
+### 3.2 Build a slimmer release binary
+
+Strip debug info and the symbol table:
+
+```bash
+go build -ldflags="-s -w" -trimpath -o easy-mail-mcp ./cmd/easy-mail-mcp
+```
+
+Typical size: ~12–15 MB. No CGO is used, so the binary is fully static on Linux and works on alpine/distroless without glibc.
+
+### 3.3 Cross-compile (optional)
+
+```bash
+GOOS=linux   GOARCH=amd64 go build -ldflags="-s -w" -trimpath -o dist/easy-mail-mcp-linux-amd64   ./cmd/easy-mail-mcp
+GOOS=linux   GOARCH=arm64 go build -ldflags="-s -w" -trimpath -o dist/easy-mail-mcp-linux-arm64   ./cmd/easy-mail-mcp
+GOOS=darwin  GOARCH=arm64 go build -ldflags="-s -w" -trimpath -o dist/easy-mail-mcp-darwin-arm64  ./cmd/easy-mail-mcp
+```
+
+---
+
+## 4. Configure
+
+The server reads config in this order (later wins): defaults → JSON file → environment variables.
+
+### 4.1 Create the config file
+
+Copy the example:
+
+```bash
+mkdir -p ~/.easymail
+cp config.example.json ~/.easymail/config.json
+chmod 600 ~/.easymail/config.json
+```
+
+Edit `~/.easymail/config.json`:
+
+```json
+{
+  "bind_addr": "127.0.0.1:8765",
+  "mcp_token": "",
+  "from": "Agent <agent@example.com>",
+  "imap": {
+    "host": "imap.example.com",
+    "port": 993,
+    "username": "agent@example.com",
+    "password": "REPLACE_ME_OR_USE_ENV",
+    "use_tls": true
+  },
+  "smtp": {
+    "host": "smtp.example.com",
+    "port": 465,
+    "username": "agent@example.com",
+    "password": "REPLACE_ME_OR_USE_ENV",
+    "use_tls": true,
+    "starttls": false
+  },
+  "sent_folder": "",
+  "tls_skip_verify": false
+}
+```
+
+### 4.2 Config reference
+
+| Key | Default | Required | Notes |
+|---|---|---|---|
+| `bind_addr` | `127.0.0.1:8765` | yes | Where the HTTP server listens. Non-loopback bind requires `mcp_token`. |
+| `mcp_token` | (empty) | conditional | Bearer token for `/mcp`. Required when `bind_addr` is not loopback. Generate with `openssl rand -hex 32`. |
+| `from` | (empty) | yes | RFC 5322 address. The agent's identity for all sends/replies. The domain part is reused for generated `Message-ID`s. |
+| `imap.host` | (empty) | yes | |
+| `imap.port` | `993` | yes | |
+| `imap.username` | (empty) | yes | |
+| `imap.password` | (empty) | yes | App password recommended over account password. |
+| `imap.use_tls` | `true` | — | Implicit TLS (IMAPS). v0.1.0 does not support cleartext + STARTTLS for IMAP — keep this `true`. |
+| `smtp.host` | (empty) | yes | |
+| `smtp.port` | `465` | yes | |
+| `smtp.username` | (empty) | yes | |
+| `smtp.password` | (empty) | yes | |
+| `smtp.use_tls` | `true` | — | Implicit TLS (port 465). Mutually exclusive with `starttls`. |
+| `smtp.starttls` | `false` | — | STARTTLS (port 587). Set `use_tls: false` and `starttls: true`. |
+| `sent_folder` | (empty) | no | Override only if SPECIAL-USE detection fails. Common values: `Sent`, `[Gmail]/Sent Mail`, `INBOX.Sent`. |
+| `tls_skip_verify` | `false` | no | Disables TLS cert verification. Local mailcow/dev only — never in production. |
+
+### 4.3 Environment variables
+
+Every config key has an `EASYMAIL_*` env override. Env wins over the JSON file, which makes it easy to keep secrets out of the file (commit a redacted file, inject creds via env at runtime).
+
+| Env var | Maps to |
+|---|---|
+| `EASYMAIL_BIND_ADDR` | `bind_addr` |
+| `EASYMAIL_MCP_TOKEN` | `mcp_token` |
+| `EASYMAIL_FROM` | `from` |
+| `EASYMAIL_SENT_FOLDER` | `sent_folder` |
+| `EASYMAIL_TLS_SKIP_VERIFY` | `tls_skip_verify` |
+| `EASYMAIL_IMAP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_USE_TLS` | `imap.*` |
+| `EASYMAIL_SMTP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_USE_TLS` / `_STARTTLS` | `smtp.*` |
+
+### 4.4 Generate an MCP bearer token
+
+Required if you bind to anything other than loopback:
+
+```bash
+openssl rand -hex 32
+# e.g. d4c7...e1f3
+```
+
+Put it in `mcp_token` (config) or `EASYMAIL_MCP_TOKEN` (env). The same value goes into the `Authorization: Bearer <token>` header your MCP client sends.
+
+### 4.5 Provider hints
+
+| Provider | IMAP host:port | SMTP host:port | Notes |
+|---|---|---|---|
+| Gmail / Workspace | `imap.gmail.com:993` | `smtp.gmail.com:465` | App password required (2FA on, then create one). |
+| Fastmail | `imap.fastmail.com:993` | `smtp.fastmail.com:465` | App password from settings → password & security. |
+| Zoho | `imap.zoho.com:993` | `smtp.zoho.com:465` | App-specific password if 2FA is on. |
+| Microsoft 365 | `outlook.office365.com:993` | `smtp.office365.com:587` | STARTTLS only — set `smtp.use_tls=false`, `smtp.starttls=true`. Tenants increasingly require OAuth2; basic-auth may already be disabled — in which case v0.1.0 won't work. |
+| Self-hosted (Dovecot + Postfix, mailcow, Stalwart) | your hosts | your hosts | If self-signed certs in dev: `tls_skip_verify=true`. |
+
+---
+
+## 5. Run
+
+### 5.1 Run the binary directly
+
+```bash
+./easy-mail-mcp -config ~/.easymail/config.json
+```
+
+Or via `go run` from a checkout (no build step):
+
+```bash
+go run ./cmd/easy-mail-mcp -config ~/.easymail/config.json
+```
+
+Expected stdout:
+
+```
+[server]: connected to imap imap.example.com:993 as agent@example.com
+[server]: listening on http://127.0.0.1:8765 (mcp at /mcp, health at /healthz)
+```
+
+### 5.2 Run with env-only config (no JSON file)
+
+Useful in CI, containers, or when you don't want creds on disk:
+
+```bash
+export EASYMAIL_FROM='Agent <agent@example.com>'
+export EASYMAIL_IMAP_HOST=imap.example.com
+export EASYMAIL_IMAP_USERNAME=agent@example.com
+export EASYMAIL_IMAP_PASSWORD=...
+export EASYMAIL_SMTP_HOST=smtp.example.com
+export EASYMAIL_SMTP_USERNAME=agent@example.com
+export EASYMAIL_SMTP_PASSWORD=...
+export EASYMAIL_MCP_TOKEN=$(openssl rand -hex 32)
+
+./easy-mail-mcp -config /dev/null
+```
+
+(Pointing `-config` at a non-existent path is fine — the loader treats missing files as "use defaults + env".)
+
+### 5.3 Verify the server is up
+
+```bash
+curl http://127.0.0.1:8765/healthz
+# {"status":"ok","version":"0.1.0","imap_connected":true}
+```
+
+If `imap_connected` is `false`, the IMAP connection dropped — the server will redial on the next tool call. If the process never connected at all, it would have exited at startup with `[server]: imap connect: ...`.
+
+### 5.4 Verify the MCP endpoint with the official inspector
+
+```bash
+npx @modelcontextprotocol/inspector
+```
+
+In the inspector UI:
+- Transport: `streamable-http`
+- URL: `http://127.0.0.1:8765/mcp`
+- Header: `Authorization: Bearer <your token>` (omit if loopback + empty token)
+
+Then call `list_folders` — you should see your IMAP folder list.
+
+### 5.5 Stop the server
+
+`Ctrl-C` (or `SIGTERM`). The server gives in-flight HTTP requests up to 10 seconds to drain, then closes the IMAP connection cleanly:
+
+```
+[server]: shutdown requested
+[server]: bye
+```
+
+---
+
+## 6. Wiring it into a coding agent
+
+### 6.1 Claude Code
+
+Add to your MCP config (typically `~/.config/claude-code/mcp.json` or via the in-app config):
+
+```json
+{
+  "mcpServers": {
+    "easy-mail": {
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_MCP_TOKEN_HERE"
+      }
+    }
+  }
+}
+```
+
+If `bind_addr` is loopback and `mcp_token` is empty, omit the `headers` block.
+
+### 6.2 Cursor / other MCP clients
+
+Same idea — point the client at `http://<bind_addr>/mcp` with the bearer header. Each client has its own config location; consult its docs for the exact key names.
+
+---
+
+## 7. Run as a long-lived service
+
+The server is a plain HTTP daemon — supervise it with whatever you already use.
+
+### 7.1 systemd (Linux)
+
+`/etc/systemd/system/easy-mail-mcp.service`:
+
+```ini
+[Unit]
+Description=easy-mail-mcp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=easymail
+Group=easymail
+ExecStart=/usr/local/bin/easy-mail-mcp -config /etc/easymail/config.json
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/easymail
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin easymail
+sudo install -m 0755 easy-mail-mcp /usr/local/bin/
+sudo install -d -m 0750 -o easymail -g easymail /etc/easymail
+sudo install -m 0640 -o easymail -g easymail config.example.json /etc/easymail/config.json
+# edit /etc/easymail/config.json with real creds
+sudo systemctl daemon-reload
+sudo systemctl enable --now easy-mail-mcp
+sudo journalctl -u easy-mail-mcp -f
+```
+
+### 7.2 launchd (macOS)
+
+`~/Library/LaunchAgents/com.easyoneweb.easy-mail-mcp.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.easyoneweb.easy-mail-mcp</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOU/.local/bin/easy-mail-mcp</string>
+    <string>-config</string>
+    <string>/Users/YOU/.easymail/config.json</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/Users/YOU/.easymail/stdout.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOU/.easymail/stderr.log</string>
+</dict>
+</plist>
+```
+
+```bash
+launchctl load  ~/Library/LaunchAgents/com.easyoneweb.easy-mail-mcp.plist
+launchctl start com.easyoneweb.easy-mail-mcp
+```
+
+### 7.3 tmux / screen (the lazy option)
+
+Fine for personal-laptop use:
+
+```bash
+tmux new -s easymail './easy-mail-mcp -config ~/.easymail/config.json'
+# Ctrl-b d to detach
+```
+
+---
+
+## 8. Bind beyond loopback (non-loopback deployments)
+
+Default bind is `127.0.0.1:8765` — only accepts connections from the same host. If you need other machines (or containers) to reach the server:
+
+1. **Set an `mcp_token`** — required by config validation when `bind_addr` is non-loopback. The server will refuse to start otherwise.
+2. **Front it with a TLS-terminating reverse proxy.** The server has no built-in TLS for the HTTP transport. Suggested patterns:
+
+### 8.1 Caddy
+
+```caddyfile
+mail-mcp.example.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+Caddy auto-provisions the cert via Let's Encrypt. Bind the Go server to `127.0.0.1:8765` — Caddy talks to it locally and presents HTTPS to the world.
+
+### 8.2 nginx
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name mail-mcp.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/mail-mcp.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/mail-mcp.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Streamable HTTP: keep buffering off so events flow promptly
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+Same idea: Go server on loopback, nginx terminates TLS.
+
+### 8.3 What **not** to do
+
+- Don't expose `:8765` directly to the internet — there's no TLS on that port.
+- Don't disable `mcp_token` to "make it simpler" on a non-loopback bind. The server won't start in that config, and for good reason.
+- Don't share the bearer token in the URL or in client logs — it's your authentication.
+
+---
+
+## 9. Verification before declaring it deployed
+
+Run through this checklist after every fresh deployment:
+
+```bash
+# 1. Build cleanly
+go build ./...
+go vet ./...
+
+# 2. Tests pass with the race detector
+go test ./... -race
+
+# 3. The binary refuses to start on missing config (proves validation works)
+./easy-mail-mcp -config /nonexistent.json
+# Expected: "[server]: invalid config: from is required" (exit 1)
+
+# 4. With real config, the server starts and connects
+./easy-mail-mcp -config ~/.easymail/config.json &
+sleep 2
+curl -s http://127.0.0.1:8765/healthz
+# Expected: {"status":"ok","version":"0.1.0","imap_connected":true}
+
+# 5. End-to-end through the MCP inspector — see USE_GUIDE.md §1.
+```
+
+---
+
+## 10. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `[server]: invalid config: from is required` | No `from` set anywhere. | Add `from` to JSON or `EASYMAIL_FROM` env. |
+| `[server]: invalid config: mcp_token is required when bind_addr is not loopback` | Non-loopback bind with no token. | Generate one or rebind to `127.0.0.1`. |
+| `[server]: imap connect: ... certificate signed by unknown authority` | Self-signed cert (e.g. dev mailcow). | `tls_skip_verify: true` — only in dev. |
+| `[server]: imap connect: ... LOGIN failed` | Wrong creds or password auth disabled. | Verify app password / provider basic-auth policy (M365 may have it disabled). |
+| `imap_connected: false` in `/healthz` after running for a while | Connection dropped between calls. | Expected; the next tool call redials automatically. The 4-minute NOOP keepalive minimizes drops. |
+| Send works but no copy in Sent | `append_error` set in tool result. | Check tool output; usually a folder-name mismatch. Set `sent_folder` override or fix server SPECIAL-USE config. |
+| `mcp_token is required when bind_addr is not loopback` but you *did* set one | Token is empty string in JSON, env not exported. | `echo $EASYMAIL_MCP_TOKEN` to confirm it's set in the process's environment. |
+| Port already in use | Another instance is running. | `lsof -i :8765` then kill or pick a different port. |
+
+For deeper IMAP/SMTP debugging, run with `tcpdump` against `:993` / `:465` or use your provider's webmail's "recent activity" log to confirm whether the server even reached the provider.
